@@ -1,0 +1,31 @@
+# Environnements virtuels
+venv/
+.venv/
+env/
+
+# Caches et fichiers compilés Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.pytest_cache/
+.mypy_cache/
+
+# Jupyter Notebooks
+.ipynb_checkpoints/
+
+# Variables d'environnement et secrets
+.env
+.env.*
+
+# Logs et artefacts MLOps locaux
+logs/
+*.log
+mlruns/
+.dvc/cache/
+
+# Systèmes et éditeurs
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
