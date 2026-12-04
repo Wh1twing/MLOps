@@ -10,6 +10,7 @@ Exemples :
     python pipeline_prefect.py --flow evaluate
     python pipeline_prefect.py --flow predict
     python pipeline_prefect.py --flow all
+    python pipeline_prefect.py --flow api
 """
 
 import argparse
@@ -29,7 +30,7 @@ from model_pipeline import (
 )
 
 # On ne cible que les fichiers du projet (évite de scanner venv/ et le reste)
-PROJECT_FILES = ["model_pipeline.py", "main.py", "pipeline_prefect.py"]
+PROJECT_FILES = ["model_pipeline.py", "main.py", "pipeline_prefect.py", "app.py"]
 TEST_FILES = ["test_model_pipeline.py"]
 SAMPLE_CUSTOMER = [850, 0, 43, 2, 125510.82, 1, 1, 1, 79084.10]
 
@@ -137,6 +138,25 @@ def predict_task(model, values=None):
     return prediction
 
 
+@task(name="Lancement de l'API")
+def run_api():
+    """Lancer l'API FastAPI avec uvicorn."""
+    logger = get_run_logger()
+    command = [
+        sys.executable,
+        "-m",
+        "uvicorn",
+        "app:app",
+        "--reload",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8000",
+    ]
+    logger.info("Commande : %s", " ".join(command))
+    subprocess.run(command, check=True)
+
+
 # ----------------------------------------------------------------------------
 # FLOWS
 # ----------------------------------------------------------------------------
@@ -179,6 +199,12 @@ def predict_flow():
     predict_task(model)
 
 
+@flow(name="api")
+def api_flow():
+    """Flow : lancement de l'API FastAPI."""
+    run_api()
+
+
 @flow(name="all")
 def all_flow():
     """Flow complet : code -> préparation -> entraînement -> sauvegarde -> évaluation."""
@@ -196,6 +222,7 @@ FLOWS = {
     "entrainement": train_flow,
     "evaluate": evaluate_flow,
     "predict": predict_flow,
+    "api": api_flow,
     "all": all_flow,
 }
 
