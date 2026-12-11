@@ -9,13 +9,17 @@ Exemples :
     python pipeline_prefect.py --flow train        (alias : entrainement)
     python pipeline_prefect.py --flow evaluate
     python pipeline_prefect.py --flow predict
-    python pipeline_prefect.py --flow all
     python pipeline_prefect.py --flow api
+    python pipeline_prefect.py --flow docker
+    python pipeline_prefect.py --flow cd
+    python pipeline_prefect.py --flow all
 """
 
 import argparse
 import subprocess
 import sys
+import time
+import urllib.request
 
 from prefect import flow, get_run_logger, task
 
@@ -33,6 +37,11 @@ from model_pipeline import (
 PROJECT_FILES = ["model_pipeline.py", "main.py", "pipeline_prefect.py", "app.py"]
 TEST_FILES = ["test_model_pipeline.py"]
 SAMPLE_CUSTOMER = [850, 0, 43, 2, 125510.82, 1, 1, 1, 79084.10]
+
+# Docker
+DOCKER_LOCAL_IMAGE = "mohamed_hedi_mehdoui_4das_i16_mlops:latest"
+DOCKER_HUB_IMAGE = f"wh1twing/{DOCKER_LOCAL_IMAGE}"
+DOCKER_CONTAINER_NAME = "fastapi-churn-container"
 
 
 def run_command(command):
@@ -158,6 +167,65 @@ def run_api():
 
 
 # ----------------------------------------------------------------------------
+# TASKS - Docker
+# ----------------------------------------------------------------------------
+@task(name="Build image Docker", retries=1, retry_delay_seconds=5)
+def build_docker_image_task(image_name: str = DOCKER_LOCAL_IMAGE):
+    """Construire l'image Docker de l'application FastAPI."""
+    result = run_command(["docker", "build", "-t", image_name, "."])
+    if result.returncode != 0:
+        raise RuntimeError("Échec de la construction de l'image Docker.")
+    return image_name
+
+
+@task(name="Push image sur Docker Hub", retries=2, retry_delay_seconds=10)
+def push_docker_image_task(
+    local_image: str = DOCKER_LOCAL_IMAGE, remote_image: str = DOCKER_HUB_IMAGE
+):
+    """Tagger et pousser l'image Docker vers Docker Hub (docker login requis)."""
+    tag_res = run_command(["docker", "tag", local_image, remote_image])
+    if tag_res.returncode != 0:
+        raise RuntimeError("Échec du tag de l'image Docker.")
+
+    push_res = run_command(["docker", "push", remote_image])
+    if push_res.returncode != 0:
+        raise RuntimeError("Échec du push de l'image sur Docker Hub.")
+    return remote_image
+
+
+@task(name="Lancement conteneur FastAPI")
+def run_docker_container_task(
+    image_name: str = DOCKER_HUB_IMAGE,
+    container_name: str = DOCKER_CONTAINER_NAME,
+    port: int = 8000,
+):
+    """Lancer le conteneur Docker exposant l'API FastAPI."""
+    run_command(["docker", "rm", "-f", container_name])
+    result = run_command(
+        ["docker", "run", "-d", "--name", container_name, "-p", f"{port}:{port}", image_name]
+    )
+    if result.returncode != 0:
+        raise RuntimeError("Échec du lancement du conteneur Docker.")
+    time.sleep(3)
+    return container_name
+
+
+@task(
+    name="Vérification communication FastAPI / Docker",
+    retries=3,
+    retry_delay_seconds=3,
+)
+def verify_container_api_task(url: str = "http://localhost:8000/docs"):
+    """Vérifier que l'API FastAPI répond bien depuis le conteneur Docker."""
+    logger = get_run_logger()
+    with urllib.request.urlopen(url, timeout=10) as resp:  # nosec B310
+        logger.info("Réponse FastAPI dans Docker : HTTP %s", resp.status)
+        if resp.status != 200:
+            raise RuntimeError(f"API inaccessible dans le conteneur : {resp.status}")
+        return resp.status
+
+
+# ----------------------------------------------------------------------------
 # FLOWS
 # ----------------------------------------------------------------------------
 @flow(name="install")
@@ -205,6 +273,23 @@ def api_flow():
     run_api()
 
 
+@flow(name="docker")
+def docker_flow():
+    """Flow : build de l'image Docker puis lancement du conteneur en local."""
+    build_docker_image_task()
+    run_docker_container_task(image_name=DOCKER_LOCAL_IMAGE)
+    verify_container_api_task()
+
+
+@flow(name="cd")
+def cd_flow():
+    """Flow CD : build image -> push Docker Hub -> run conteneur -> test API."""
+    build_docker_image_task()
+    push_docker_image_task()
+    run_docker_container_task()
+    verify_container_api_task()
+
+
 @flow(name="all")
 def all_flow():
     """Flow complet : code -> préparation -> entraînement -> sauvegarde -> évaluation."""
@@ -223,6 +308,8 @@ FLOWS = {
     "evaluate": evaluate_flow,
     "predict": predict_flow,
     "api": api_flow,
+    "docker": docker_flow,
+    "cd": cd_flow,
     "all": all_flow,
 }
 

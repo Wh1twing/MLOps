@@ -1,10 +1,18 @@
+import os
 from typing import List
 
+import mlflow
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
 from main import MODEL_PATH
 from model_pipeline import load_model, predict_customer
+
+# URI du serveur MLflow (définie dans docker-compose). Si absente, MLflow est désactivé.
+MLFLOW_URI = os.getenv("MLFLOW_TRACKING_URI")
+# Évite de bloquer l'API si le serveur MLflow est lent ou indisponible
+os.environ.setdefault("MLFLOW_HTTP_REQUEST_TIMEOUT", "5")
+os.environ.setdefault("MLFLOW_HTTP_REQUEST_MAX_RETRIES", "0")
 
 app = FastAPI(title="API Churn Modelling")
 
@@ -23,14 +31,32 @@ class CustomerFeatures(BaseModel):
 
     model_config = {
         "json_schema_extra": {
-            "examples": [{"features": [850, 0, 43, 2, 125510.82, 1, 1, 1, 79084.10]}]
+            "examples": [{"features": [500, 1, 55, 2, 125510.82, 1, 1, 0, 79084.10]}]
         }
     }
 
 
+def log_prediction(features, prediction):
+    """Envoyer la prédiction au serveur MLflow (sans jamais casser l'API)."""
+    if not MLFLOW_URI:
+        return
+    try:
+        mlflow.set_tracking_uri(MLFLOW_URI)
+        mlflow.set_experiment("churn-api")
+        with mlflow.start_run(run_name="predict"):
+            mlflow.log_param("features", str(features))
+            mlflow.log_metric("prediction", prediction)
+    except Exception as e:
+        print(f"MLflow indisponible : {e}")
+
+
 @app.get("/")
 def root():
-    return {"status": "ok", "model_loaded": model is not None}
+    return {
+        "status": "ok",
+        "model_loaded": model is not None,
+        "mlflow_enabled": MLFLOW_URI is not None,
+    }
 
 
 @app.post("/predict")
@@ -44,7 +70,8 @@ def predict(data: CustomerFeatures):
     if model is None:
         raise HTTPException(status_code=500, detail="Modèle non chargé")
     try:
-        prediction = predict_customer(model, data.features)
-        return {"prediction": int(prediction)}
+        prediction = int(predict_customer(model, data.features))
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Erreur de prédiction : {e}")
+    log_prediction(data.features, prediction)
+    return {"prediction": prediction}

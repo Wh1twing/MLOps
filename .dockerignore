@@ -1,0 +1,13 @@
+venv/
+__pycache__/
+*.pyc
+.git/
+.gitignore
+mlruns/
+mlflow.db
+*.log
+.pytest_cache/
+Churn_Modelling.csv
+test_*.py
+pipeline_prefect.py
+Makefile
